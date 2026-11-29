@@ -69,6 +69,9 @@
         <input id="master" autocomplete="off" placeholder="(ikke satt)">
         <small><b>Ta vare på denne (passordbehandler)!</b> Lukene krypteres med nøkler utledet fra den, og den lagres bare i denne nettleseren – ikke i repoet. Mister du den, kan ikke lukene leses igjen og QR-kodene må lages på nytt. Endrer du den, slutter allerede utskrevne QR-koder å virke.</small>
         <div class="row"><button id="saveMaster" class="sec">Bruk denne hovedhemmeligheten</button></div>
+        <label for="keyfile">Importer luke-nøkler (hvis hovedhemmeligheten er tapt)</label>
+        <input id="keyfile" type="file" accept=".json,application/json">
+        <small>JSON-fil <code>{"1":"nøkkel", …}</code> med nøklene fra QR-kodene (#k=…). De går foran nøkler utledet fra hovedhemmeligheten, og lagres kun i denne nettleseren. Da virker utskrevne QR-koder fortsatt.</small>
         <div class="two">
           <div><label for="year">Kalenderår</label><input id="year" type="number"></div>
           <div><label for="bypass">Hemmelig bypass-kode</label><input id="bypass" autocomplete="off" placeholder="(ingen kode satt)"></div>
@@ -153,10 +156,23 @@
     for (let n = 1; n <= 24; n++) {
       const v = messages[n];
       if (master) dkeys[n] = await Lock.doorKey(master, n);
+      if (imported[n]) dkeys[n] = imported[n];
       if (!Lock.isEncrypted(v)) plain[n] = v || '';
-      else if (master) { try { plain[n] = await Lock.decrypt(v, dkeys[n]); } catch { /* feil hovedhemmelighet */ } }
+      else if (dkeys[n]) { try { plain[n] = await Lock.decrypt(v, dkeys[n]); } catch { /* feil nøkkel */ } }
     }
   }
+  let imported = {};
+  try { imported = JSON.parse(ls.get('adm-keys') || '{}') || {}; } catch { imported = {}; }
+  $('keyfile').addEventListener('change', async e => {
+    try {
+      const o = JSON.parse(await e.target.files[0].text());
+      imported = {};
+      for (let n = 1; n <= 24; n++) if (typeof o[n] === 'string' && /^[\w-]{43}$/.test(o[n])) imported[n] = o[n];
+      ls.set('adm-keys', JSON.stringify(imported));
+      await prepare(); render();
+      alert(`Importerte ${Object.keys(imported).length} nøkler.`);
+    } catch (err) { alert('Ugyldig nøkkelfil: ' + err.message); }
+  });
   const doorLink = n => location.href.replace(/admin\.html.*$/, '').replace(/[?#].*$/, '') + '?luke=' + n + (dkeys[n] ? '#k=' + dkeys[n] : '');
 
   function render() {
@@ -234,7 +250,7 @@
     await prepare(); render();
   });
   $('printQr').addEventListener('click', () => {
-    if (!master) { alert('Sett en hovedhemmelighet først.'); return; }
+    if (Object.keys(dkeys).length < 24) { alert('Sett en hovedhemmelighet eller importer luke-nøkler først.'); return; }
     const figs = [];
     for (let n = 1; n <= 24; n++) {
       const qr = qrcode(0, 'M'); qr.addData(doorLink(n)); qr.make();
